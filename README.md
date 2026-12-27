@@ -8,6 +8,12 @@ Sony Music Center 里 **DSEE HX** 带宽扩展滤镜的离线实现：ffmpeg 解
 
 ---
 
+## Technical Analysis
+
+详细的逆向分析、算法原理及实验结果见：
+
+[《Sony DSEE HX 的原理、逆向分析与算法复现》](https://x1aoqu.online/p/dsee-hx/)
+
 ## Download / 下载
 
 Get the latest Windows build from **[Releases](https://github.com/x1aoqv/DSEE_HX_RE/releases)**.
