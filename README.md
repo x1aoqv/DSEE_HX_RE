@@ -2,74 +2,82 @@
 
 **Sony DSEE HX：逆向与实现**
 
-Offline rebuild of the Sony **DSEE HX** bandwidth-extension filter from Music Center: ffmpeg decode + a C kernel (HEQ / DSX), writing 16/24/32-bit WAV.
+**DSEE HX RE** is an offline Windows app that reimplements the DSEE HX bandwidth extension in Sony Music Center. FFmpeg decodes the audio, and a C kernel handles HEQ and DSX processing.
 
-Sony Music Center 里 **DSEE HX** 带宽扩展滤镜的离线实现：ffmpeg 解码 + C 内核（HEQ / DSX），输出 16/24/32-bit WAV。
+**DSEE HX RE** 是一款在 Windows 上离线运行的音频处理工具，复现了 Sony Music Center 中的 DSEE HX 带宽扩展算法。音频由 FFmpeg 解码，HEQ 和 DSX 由 C 内核处理。
 
 ---
 
-## Technical Analysis
+<a id="technical-analysis"></a>
 
-详细的逆向分析、算法原理及实验结果见：
+## Technical Analysis / 技术分析
 
-[《Sony DSEE HX 的原理、逆向分析与算法复现》](https://x1aoqu.online/p/dsee-hx/)
+How does DSEE HX generate high frequencies? The article traces the F76 and F80 processing paths and compares the results with measured spectra.
+
+DSEE HX 如何生成高频成分？文中结合逆向分析与实测频谱，介绍了 F76 的频谱搬移、F80 的频谱镜像及两者串联时的表现。
+
+- **English** · [How Sony DSEE HX works](https://x1aoqu.online/en/p/dsee-hx/)
+- **简体中文** · [Sony DSEE HX 的原理、逆向分析与算法复现](https://x1aoqu.online/p/dsee-hx/)
+- **日本語** · [Sony DSEE HX の仕組みと解析](https://x1aoqu.online/ja/p/dsee-hx/)
+
+---
 
 ## Download / 下载
 
-Get the latest Windows build from **[Releases](https://github.com/x1aoqv/DSEE_HX_RE/releases)**.
+Download the **Windows x64** build from [GitHub Releases](https://github.com/x1aoqv/DSEE_HX_RE/releases). Add `ffmpeg` and `ffprobe` to your `PATH` or select their executables in **Settings**.
 
-到 **[Releases](https://github.com/x1aoqv/DSEE_HX_RE/releases)** 下载最新 Windows 安装包 / 可执行文件。
-
-Requires **Windows x64**. ffmpeg + ffprobe must be available (on `PATH`, or set paths in Settings).
-
-需要 **Windows x64**。系统需能找到 ffmpeg / ffprobe（加入 `PATH`，或在设置里指定路径）。
+请从 [GitHub Releases](https://github.com/x1aoqv/DSEE_HX_RE/releases) 下载 **Windows x64** 版本。将 `ffmpeg` 和 `ffprobe` 加入 `PATH`，或在 **Settings（设置）** 中指定可执行文件的路径。
 
 ---
 
 ## Quick start / 快速开始
 
-1. Open **DSEE HX RE**.
-2. Click **Add** / 添加, or drag audio files onto the window.
-3. Click **Browse** / 浏览 to choose an output folder.
-4. Adjust per-track (or toolbar batch) **upsample** and **bit depth** if needed.
-5. Click **Start** / 开始 and wait until rows show done.
+| Step | English | 简体中文 |
+| --- | --- | --- |
+| 1 | Open **DSEE HX RE**. Click **Add** or drag audio files into the window. | 打开 **DSEE HX RE**，点击 **添加**，或将音频文件拖入窗口。 |
+| 2 | Click **Browse** to choose an output folder. | 点击 **浏览**，选择输出文件夹。 |
+| 3 | Keep the suggested settings or adjust **Upsample** for each track or the whole queue. | 保留默认设置，或按曲目调整 **上采样扩展** 倍率，也可在工具栏批量设置。 |
+| 4 | Click **Start**. Check the **Status** column for **Done** or **Error**. | 点击 **开始**，在 **状态** 栏查看各曲目是否处理完成。 |
 
-1. 打开 **DSEE HX RE**。
-2. 点 **添加**，或把音频拖进窗口。
-3. 点 **浏览** 选择输出文件夹。
-4. 按需改每行（或工具栏批量）的 **上采样**、**位深**。
-5. 点 **开始**，等到各行状态完成即可。
+### Input and output / 输入与输出
 
-Supported inputs include common formats ffmpeg can decode (WAV / FLAC / MP3 / M4A / …). Exports keep the source container when possible (FLAC→FLAC, M4A→ALAC/M4A, …), copy tags/cover/lyrics from the source, and use the same file name in another folder (`_dsee` suffix only when writing beside the source). Lossy formats that cannot hold hi-res rates (e.g. MP3 @ 88.2 kHz+) fall back to WAV.
-
-输入为 ffmpeg 能解的常见格式。导出尽量保持源容器（FLAC→FLAC、M4A→ALAC 等），并复制标签/封面/歌词；输出到其他目录时文件名与源一致，仅在与源同目录时加 `_dsee` 后缀。无法承载高采样率的有损格式（如 88.2 kHz+ 的 MP3）会回退为 WAV。
+- **Input / 输入** — Common formats supported by FFmpeg, including WAV, FLAC, MP3 and M4A. 支持 FFmpeg 可解码的常见音频格式，包括 WAV、FLAC、MP3 和 M4A。
+- **Export / 导出** — By default, the app keeps the source container where possible and tries to copy tags, cover art and lyrics. FLAC stays FLAC; M4A uses ALAC. 默认尽量保留原容器，并复制标签、封面和歌词。例如，FLAC 仍导出为 FLAC，M4A 使用 ALAC 编码。
+- **Fallback / 格式回退** — An MP3 upsampled to 88.2 kHz is saved as WAV because MP3 cannot store that sample rate. 例如，MP3 不支持 88.2 kHz 采样率，上采样至该频率时默认导出为 WAV。
+- **File names / 文件名** — Exports normally keep the original base name. The app adds `_dsee` when saving beside the source or when the output path would overwrite the source. 导出到其他目录时通常沿用原文件名；与源文件同目录或输出路径指向源文件时，会加上 `_dsee` 后缀。
 
 ---
 
 ## Main window / 主界面
 
-| Area / 区域 | What it does / 作用 |
-|--|--|
-| **Add** / 添加 | Pick files into the queue / 把文件加入列表 |
-| **Browse** / 浏览 | Set output directory / 设定输出目录 |
-| Table rows / 表格行 | Per-track sample rate, same-rate / upsample, bits, status / 采样率、同率或上采样、位深、状态 |
-| Toolbar dropdowns / 工具栏下拉 | Batch-change Level / upsample / bits for all tracks / 批量改 Level、倍率、位深 |
-| **Start** / 开始 | Run the queue / 开始处理 |
-| **Settings** / 设置 | Language, theme, ffmpeg paths, advanced / 语言、主题、ffmpeg、高级 |
+| Control / 控件 | English | 简体中文 |
+| --- | --- | --- |
+| **Add** / 添加 | Add files to the queue. | 将文件加入列表。 |
+| **Browse** / 浏览 | Choose the output folder. | 选择输出文件夹。 |
+| Track list / 曲目列表 | Check the sample rate, same-rate extension, upsampling factor and status for each track. | 查看各曲目的采样率、同率扩展、上采样倍率和处理状态。 |
+| Toolbar / 工具栏 | Apply an upsampling factor to the queue. Enable **Advanced** to set the F76 level manually. | 批量调整上采样倍率。开启 **高级设置** 后可手动指定 F76 Level。 |
+| **Start** / 开始 | Process the queue. | 开始处理列表中的曲目。 |
+| **Settings** / 设置 | Configure the interface, FFmpeg tools and export options. | 配置界面、FFmpeg 工具和导出选项。 |
 
-**Upsample** must stay in the same rate family as the source (e.g. 44.1k → 44.1 / 88.2 / 176.4; 48k → 48 / 96 / 192). The UI only offers valid factors.
+DSEE upsampling stays within the source sample-rate family. For example, `2×` takes 44.1 kHz to 88.2 kHz and 48 kHz to 96 kHz. A separate **Output sample rate** in **Advanced** resamples the audio *after* DSEE processing.
 
-**上采样**须与源采样率同族；界面只会列出允许的倍率。
+DSEE 上采样保持采样率同族。例如，`2×` 会将 44.1 kHz 提升至 88.2 kHz，将 48 kHz 提升至 96 kHz。若在 **高级设置** 中另行指定 **输出采样率**，则会在 DSEE 处理完成后再重采样。
 
 ---
 
 ## Settings / 设置
 
-- **Language / 语言** — Chinese or English UI / 中英界面  
-- **Theme / 主题** — base color / 基础配色  
-- **FFmpeg / FFprobe** — custom paths or auto-detect / 自定义路径或自动检测  
-- **Advanced / 高级** — unlock manual same-rate Level, `1×`, and HEQ bypass (results may differ from stock DSEE HX) / 解锁手动同率 Level、`1×`、关闭 HEQ（结果可能与原版不同）  
-- **About / 关于** — version, repository, credits / 版本、仓库、署名  
+| Option / 选项 | English | 简体中文 |
+| --- | --- | --- |
+| **Language** / 语言 | Chinese or English. | 中文或英文界面。 |
+| **Theme** / 主题 | Follow the system or choose a color. | 跟随系统或自选配色。 |
+| **FFmpeg / FFprobe** | Detect automatically or set paths manually. | 自动检测或手动指定路径。 |
+| **Advanced** / 高级设置 | Set the output sample rate, bit depth (16/24/32-bit) and codec (PCM, FLAC or ALAC). | 指定输出采样率、位深（16/24/32 位）和编码（PCM、FLAC 或 ALAC）。 |
+| **About** / 关于 | Version, repository and credits. | 版本、仓库和致谢。 |
+
+**Advanced** also lets you override the F76 level, force the F80 factor (`1×`, `2×` or `4×`) or bypass HEQ. These overrides may produce different results from Music Center.
+
+开启 **高级设置** 后，还可手动指定 F76 Level、强制设置 F80 倍率（`1×`、`2×` 或 `4×`）或绕过 HEQ。结果可能与 Music Center 的默认处理不同。
 
 ---
 
