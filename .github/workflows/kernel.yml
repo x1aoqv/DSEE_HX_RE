@@ -1,0 +1,45 @@
+name: Kernel regression
+
+on:
+  push:
+    branches: [main]
+    paths: &kernel
+      - 'native/**'
+      - 'crates/dsee-kern/**'
+      - '.cargo/**'
+      - 'Cargo.*'
+      - 'rust-toolchain.toml'
+      - '.github/workflows/kernel.yml'
+  pull_request:
+    paths: *kernel
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kernel-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 / MinGW
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure the GNU toolchain
+        shell: pwsh
+        run: |
+          if ((gcc -dumpmachine) -ne 'x86_64-w64-mingw32') { throw 'MinGW-w64 GCC is required' }
+          gcc --version
+          rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Copy-Item .cargo/config.toml.example .cargo/config.toml
+          rustc -vV
+      - name: Build the Rust API and examples
+        run: cargo build --locked --release --examples
+      - name: Run synthetic bit-exact regression tests
+        run: cargo test --locked --release -- --test-threads=1
