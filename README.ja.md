@@ -57,6 +57,8 @@ cargo run --locked --release --example process_one -- input.wav output.wav 96000
 
 [問題を報告](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [コントリビューションガイド](CONTRIBUTING.md) · [脆弱性を非公開で報告](SECURITY.md) · [アクセシビリティ](ACCESSIBILITY.md)
 
-## 利用と商標について
+## ライセンス
 
-本プロジェクトは研究および相互運用性の検証を目的としています。DSEE HX、Music Center などの商標は各権利者に帰属します。ご利用の前に、適用される法令とライセンス条件をご確認ください。
+本プロジェクトで独自に作成した C カーネル、Rust API、サンプル、テストおよび関連文書には [MIT ライセンス](LICENSE) が適用されます。非公開のデスクトップアプリの UI コードや配布用 ZIP ファイル全体を対象とするものではありません。
+
+DSEE HX RE はソニーとは無関係の独立したプロジェクトであり、同社の公認を受けたものではありません。DSP のデータテーブル、依存関係、商標については[第三者に関する注記](THIRD_PARTY_NOTICES.md)をご覧ください。

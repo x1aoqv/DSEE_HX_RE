@@ -57,6 +57,8 @@ To preserve rounding behavior, do not enable `-ffast-math` or automatic multiply
 
 [Report an issue](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md) · [Accessibility](ACCESSIBILITY.md)
 
-## Usage and trademarks
+## License
 
-For research and interoperability studies. DSEE HX, Music Center and related marks belong to their respective owners. Check applicable laws and licenses before use.
+The original C kernel, Rust API, examples, tests and accompanying documentation are available under the [MIT License](LICENSE). This license does not cover the unpublished desktop UI or the release ZIP as a whole.
+
+DSEE HX RE is an independent project, not affiliated with or endorsed by Sony. See [third-party notices](THIRD_PARTY_NOTICES.md) for DSP tables, dependencies and trademarks.

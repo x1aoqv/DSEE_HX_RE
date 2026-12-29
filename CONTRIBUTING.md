@@ -10,6 +10,10 @@ Reports and pull requests are welcome in English, 简体中文 or 日本語. Ple
 - **Desktop problem:** include the ZIP filename, OS and steps to reproduce. For a reissued build, identify it with `Get-FileHash .\DSEE_HX_RE_v2.0.0.zip -Algorithm SHA256` in PowerShell.
 - **Attachments:** prefer a short synthetic signal or a generator. Do not upload commercial tracks, Sony binaries, private captures or unredacted logs. Remove usernames, absolute paths and credentials.
 
+## Licensing
+
+Submit only code and documentation you have the right to contribute under the [MIT License](LICENSE). For new DSP tables or coefficients, describe how you generated them and include the derivation or generator when possible. Identify any third-party material and its license in your pull request.
+
 ## Build a change
 
 Use the [Windows x64 build instructions](README.md#build) and work on a branch from `main`. Keep the change focused. Include a regression test for fixes when possible.

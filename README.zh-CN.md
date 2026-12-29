@@ -57,6 +57,8 @@ cargo run --locked --release --example process_one -- input.wav output.wav 96000
 
 [反馈问题](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [私密报告安全漏洞](SECURITY.md) · [无障碍说明](ACCESSIBILITY.md)
 
-## 使用与商标说明
+## 许可证
 
-本项目用于研究和互操作性学习。DSEE HX、Music Center 等商标归各自权利人所有。使用前请确认适用的法律与许可条款。
+本项目原创的 C 内核、Rust 接口、示例、测试及配套文档采用 [MIT 许可证](LICENSE)。该许可不涵盖未公开的桌面端界面代码，也不适用于整个发行压缩包。
+
+DSEE HX RE 是独立项目，与 Sony 无隶属关系，也未获其背书。有关 DSP 数据表、依赖项和商标的说明，见[第三方声明](THIRD_PARTY_NOTICES.md)。
