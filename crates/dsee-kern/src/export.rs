@@ -106,14 +106,6 @@ pub fn default_output_path_for(
     dest
 }
 
-fn sample_fmt_for_bits(bits: &str) -> &'static str {
-    match bits.trim() {
-        "16" => "s16",
-        "32" => "s32",
-        _ => "s32", // 24-bit packed in container; flac uses s32
-    }
-}
-
 /// ffmpeg `alac` only accepts planar layouts (`s16p` / `s32p`).
 fn alac_sample_fmt(bits: &str) -> &'static str {
     match bits.trim() {
@@ -128,6 +120,18 @@ fn flac_sample_fmt(bits: &str) -> &'static str {
         "24" => "s32", // ffmpeg flac encodes 24 in s32 container
         _ => "s32",
     }
+}
+
+// Both the seekable and piped WAV inputs must use exactly the same encoder.
+pub(crate) fn flac_export_args(bits: &str) -> Vec<&'static str> {
+    let mut args = vec![
+        "-c:a", "flac", "-sample_fmt", flac_sample_fmt(bits),
+        "-c:v", "copy", "-disposition:v", "attached_pic",
+    ];
+    if bits.trim() == "24" {
+        args.extend(["-bits_per_raw_sample", "24"]);
+    }
+    args
 }
 
 /// Resample a PCM WAV to `rate` with soxr at max precision (s32le intermediate).
@@ -176,6 +180,19 @@ pub fn finalize_export(
     output_rate: i32,
     output_bits: &str,
 ) -> Result<()> {
+    finalize_pcm(source, pcm_wav, dest, output_rate, output_bits, None)
+}
+
+// Only our own writer can vouch for the format of a temporary PCM file.
+// An arbitrary input to the public finalize_export still needs conversion.
+pub(crate) fn finalize_pcm(
+    source: &Path,
+    pcm_wav: &Path,
+    dest: &Path,
+    output_rate: i32,
+    output_bits: &str,
+    pcm_bits: Option<u16>,
+) -> Result<()> {
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent).map_err(DseeError::Io)?;
     }
@@ -206,6 +223,10 @@ pub fn finalize_export(
     ];
 
     match ext.as_str() {
+        "wav" | "wave" if pcm_bits.is_some() && pcm_bits == output_bits.trim().parse().ok() => {
+            // Q31 has already been truncated and packed to the requested depth.
+            args.extend(["-c:a".into(), "copy".into(), "-c:v".into(), "copy".into()]);
+        }
         "wav" | "wave" => {
             let codec = match output_bits.trim() {
                 "16" => "pcm_s16le",
@@ -214,21 +235,7 @@ pub fn finalize_export(
             };
             args.extend(["-c:a".into(), codec.into(), "-c:v".into(), "copy".into()]);
         }
-        "flac" => {
-            args.extend([
-                "-c:a".into(),
-                "flac".into(),
-                "-sample_fmt".into(),
-                flac_sample_fmt(output_bits).into(),
-                "-c:v".into(),
-                "copy".into(),
-                "-disposition:v".into(),
-                "attached_pic".into(),
-            ]);
-            if output_bits.trim() == "24" {
-                args.extend(["-bits_per_raw_sample".into(), "24".into()]);
-            }
-        }
+        "flac" => args.extend(flac_export_args(output_bits).into_iter().map(String::from)),
         "aiff" | "aif" => {
             let codec = match output_bits.trim() {
                 "16" => "pcm_s16be",
@@ -299,6 +306,8 @@ pub fn finalize_export(
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         // Retry without video map if cover stream mapping failed.
         if err.contains("Stream map") || err.contains("matches no streams") || err.contains("Video")
+            || (matches!(ext.as_str(), "wav" | "wave")
+                && err.contains("wav muxer does not support any stream of type video"))
         {
             return finalize_export_audio_only(source, pcm_wav, dest, output_rate, output_bits);
         }

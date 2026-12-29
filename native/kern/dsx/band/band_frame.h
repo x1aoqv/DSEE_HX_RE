@@ -35,6 +35,12 @@ static inline float x87_midside(float h1, float h3, float g)
     return (float)((double)h1 + (double)h3 + (double)side);
 }
 
+/* Preserve the original operand order at the start of each ten-tap group. */
+static inline float symmetric_pair(const float *x, int t)
+{
+    return (t == 1 || t == 11) ? x87_add(x[-t], x[t]) : x87_add(x[t], x[-t]);
+}
+
 /* Four parallel MACs sharing one tap sum — energy_tap22 / synth_fir22. */
 static inline void x87_mac4(float *a0, float *a1, float *a2, float *a3,
                             const float *c, float s)
@@ -66,8 +72,9 @@ static inline uint32_t f76_slot_work(uint32_t cbase, int ch)
 void dsx_gather(const float *src, float *dst, int n, int ch, int nslots);
 void dsx_clear_f(float *p, int n);
 void dsx_copy_f(float *dst, const float *src, int n);
-void dsx_biquad_cascade(uint8_t *mem, uint32_t block, float *src, float *dst,
-                        float *state);
+enum f76_stage { F76_ANALYSIS, F76_SIDE, F76_POST_ENV, F76_POST };
+void dsx_analysis_bank(uint8_t *mem, int nslots);
+void dsx_filter_slots(uint8_t *mem, int nslots, enum f76_stage stage);
 void dsx_energy_tap22(uint8_t *mem, uint32_t coef, uint32_t buf, uint32_t out,
                       int nout);
 /*

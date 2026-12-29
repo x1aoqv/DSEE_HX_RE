@@ -39,64 +39,20 @@ static void clamp_band_window(float *bands, float *slot, float *ctx, uint8_t *me
     uint32_t floor_en = *(uint32_t *)(mem + ctx_off + CTX_OFF_FLOOR_EN);
     float lim = x87_sub(-2.f, ctx[CTX_LIM_A]);
     float off = x87_add(ctx[CTX_LIM_B], ctx[CTX_LIM_C]);
-    float *band = &bands[1];
-    float *side = slot + SLOT_E4 + 1; /* a1+225 */
-    int idx = 2;
-    do {
+    for (int i = 0; i < 8; i++) {
+        float v = bands[i];
         if (off_mode == 1)
-            band[-1] = x87_add(off, band[-1]);
-        if (band[-1] > lim)
-            band[-1] = lim;
-        if (floor_en != 0 && idx - 2 < 4) {
-            float g = x87_add(side[-1], ctx[CTX_FLOOR]);
-            if (band[-1] < g)
-                band[-1] = g;
+            v = x87_add(off, v);
+        if (v > lim)
+            v = lim;
+        if (floor_en && i < 4) {
+            float floor_db = i == 0 ? x87_add(slot[SLOT_E4], ctx[CTX_FLOOR])
+                                    : x87_add(ctx[CTX_FLOOR], slot[SLOT_E4 + i]);
+            if (v < floor_db)
+                v = floor_db;
         }
-        if (off_mode != 0) {
-            if (off_mode == 1)
-                band[0] = x87_add(off, band[0]);
-        } else {
-            band[-1] = x87_add(off, band[-1]);
-        }
-        if (band[0] > lim)
-            band[0] = lim;
-        if (floor_en != 0 && idx - 1 < 4) {
-            float g = x87_add(ctx[CTX_FLOOR], side[0]);
-            if (band[0] < g)
-                band[0] = g;
-        }
-        if (off_mode != 0) {
-            if (off_mode == 1)
-                band[1] = x87_add(off, band[1]);
-        } else {
-            band[0] = x87_add(off, band[0]);
-        }
-        if (band[1] > lim)
-            band[1] = lim;
-        if (floor_en != 0 && idx < 4) {
-            float g = x87_add(side[1], ctx[CTX_FLOOR]);
-            if (band[1] < g)
-                band[1] = g;
-        }
-        if (off_mode != 0) {
-            if (off_mode == 1)
-                band[2] = x87_add(off, band[2]);
-        } else {
-            band[1] = x87_add(off, band[1]);
-        }
-        if (band[2] > lim)
-            band[2] = lim;
-        if (floor_en != 0 && idx + 1 < 4) {
-            float g = x87_add(side[2], ctx[CTX_FLOOR]);
-            if (band[2] < g)
-                band[2] = g;
-        }
-        if (off_mode == 0)
-            band[2] = x87_add(off, band[2]);
-        idx += 4;
-        side += 4;
-        band += 4;
-    } while (idx - 2 < 8);
+        bands[i] = off_mode == 0 ? x87_add(off, v) : v;
+    }
 }
 
 void dsx_band_gain8(uint8_t *mem, uint32_t slot_off, uint32_t meta_off,
@@ -146,8 +102,10 @@ void dsx_band_gain8(uint8_t *mem, uint32_t slot_off, uint32_t meta_off,
         int n = (int)*(uint32_t *)(mem + meta_off + 12);
         for (i = 0; i < n; i++) {
             uint32_t idx = *(uint32_t *)(mem + meta_off + 20 + 4 * i);
-            float g = (float)pow(
-                10.0, (double)x87_sub(bands[i], slot[idx + SLOT_E5]) / 20.0);
+            /* MC RVA AC9A: no binary32 store between the dB subtraction,
+               division and pow. Rounding the difference changes quiet bands. */
+            double db = (double)bands[i] - (double)slot[idx + SLOT_E5];
+            float g = (float)pow(10.0, db / 20.0);
             slot[SLOT_GAINS + i] = g;
             if (ctx[CTX_GAIN_CAP] < g)
                 slot[SLOT_GAINS + i] = ctx[CTX_GAIN_CAP];

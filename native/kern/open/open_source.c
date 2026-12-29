@@ -1,3 +1,4 @@
+#include "dsx_layout.h"
 #include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -237,7 +238,6 @@ static int decide(const int *st, int f76_init, DseeCfg *cfg)
     int v5, f76, f80, mode = st[9], f19076, v6, hit = 0, f18988 = 0, f18992;
     int step_src, step_dst, off_up;
     float tenth = 0.10000000149011612f;
-    float gain_c, gain_e;
     if (v3 != v2 && v3 != 2 * v2 && v3 != 4 * v2)
         return 1;
     if (v2 == 44100 || v2 == 88200 || v2 == 176400)
@@ -312,13 +312,6 @@ static int decide(const int *st, int f76_init, DseeCfg *cfg)
         off_up = f19076 ? 236 : 188;
     else
         off_up = 0;
-    gain_c = tenth * (float)st[14];
-    if (f76 == 1)
-        gain_e = gain_c;
-    else if (f80 == 1)
-        gain_e = (float)pow(10.0, (double)gain_c / 20.0);
-    else
-        gain_e = 1.0f;
     cfg->f76 = f76;
     cfg->f80 = f80;
     cfg->upmode = v6;
@@ -334,8 +327,7 @@ static int decide(const int *st, int f76_init, DseeCfg *cfg)
     cfg->nblk = f19076;
     cfg->gain_a = tenth * (float)st[11];
     cfg->gain_b = tenth * (float)st[13];
-    cfg->gain_c = gain_c;
-    cfg->gain_e = gain_e;
+    cfg->gain_c = tenth * (float)st[14];
     cfg->st1 = st[1];
     cfg->channels = st[0];
     cfg->nch_gate = st[7];
@@ -348,21 +340,13 @@ static int decide(const int *st, int f76_init, DseeCfg *cfg)
     return 0;
 }
 
-/* 0 = auto from stream/codebook; 8..16 = force F76 level (16 = off). */
+/* Legacy C API defaults. File workers pass their overrides explicitly. */
 static int g_level_override = 0;
 /* 0 = auto; 1 = force F80 off; 2/4 = force F80 on (upmode hint). */
 static int g_f80_override = 0;
 
 __declspec(dllexport) void dsee_set_level_override(int level)
 {
-    if (level == 0) {
-        g_level_override = 0;
-        return;
-    }
-    if (level < 8)
-        level = 8;
-    if (level > 16)
-        level = 16;
     g_level_override = level;
 }
 
@@ -374,35 +358,35 @@ __declspec(dllexport) void dsee_set_f80_override(int up)
         g_f80_override = 0;
 }
 
-static void apply_f80_override(DseeCfg *cfg)
+static void apply_f80_override(DseeCfg *cfg, int up)
 {
-    if (g_f80_override == 1) {
+    if (up == 1) {
         cfg->f80 = 0;
-    } else if (g_f80_override == 2 || g_f80_override == 4) {
+    } else if (up == 2 || up == 4) {
         cfg->f80 = 1;
         if (cfg->upmode != 2 && cfg->upmode != 4)
-            cfg->upmode = g_f80_override;
+            cfg->upmode = up;
     }
     cfg->active = (cfg->f80 || cfg->f76) ? 1 : 0;
 }
 
 /* Advanced: level 8..15 forces F76 on (even mode-2); 16 forces F76 off. */
-static void apply_level_override_f76(DseeCfg *cfg)
+static void apply_level_override_f76(DseeCfg *cfg, int forced)
 {
-    if (g_level_override >= 8 && g_level_override < 16) {
+    if (forced >= 8 && forced < 16) {
         cfg->f76 = 1;
         cfg->active = 1;
-    } else if (g_level_override == 16) {
+    } else if (forced == 16) {
         cfg->f76 = 0;
         cfg->active = (cfg->f80 || cfg->f76) ? 1 : 0;
     }
 }
 
-static int pick_f76(int *st)
+static int pick_f76(int *st, int forced)
 {
     int level = 16;
     int f76;
-    int ov = g_level_override != 0 ? g_level_override : st[10];
+    int ov = forced != 0 ? forced : st[10];
     st[15] = 16;
     if (st[1] == 0)
         return 0;
@@ -415,8 +399,9 @@ static int pick_f76(int *st)
 
 static void alloc_buffers(uint8_t *mem)
 {
-    int v2 = 5123 & ~15;
-    static const int seq[5] = {512, 1344, 512, 1344, 336};
+    int v2 = F76_AUDIO_BASE;
+    static const int seq[5] = {F76_GATHER_BYTES, F76_HISTORY_BYTES,
+                               F76_GATHER_BYTES, F76_HISTORY_BYTES, 336};
     static const int idx[5] = {257, 258, 798, 799, 1115};
     int i;
     for (i = 0; i < 5; i++) {
@@ -426,8 +411,9 @@ static void alloc_buffers(uint8_t *mem)
     wu32(mem, 1116 * 4, (uint32_t)v2);
     wu32(mem, 1117 * 4, (uint32_t)(v2 + 168));
     {
-        int v3 = 9691 & ~15;
-        static const int seq3[6] = {2992, 1232, 44, 2992, 1232, 44};
+        int v3 = F80_AUDIO_BASE;
+        static const int seq3[6] = {F80_OUTPUT_BYTES, F80_INPUT_BYTES, F80_FIR_BYTES,
+                                    F80_OUTPUT_BYTES, F80_INPUT_BYTES, F80_FIR_BYTES};
         static const int idx3[6] = {259, 260, 261, 800, 801, 802};
         for (i = 0; i < 6; i++) {
             wu32(mem, idx3[i] * 4, (uint32_t)v3);
@@ -503,9 +489,9 @@ static void f76_meta(uint8_t *mem, int idx)
     wu32(mem, m + 28, 2);
     wu32(mem, m + 32, 3);
     wu32(mem, m + 36, 0);
-    wu32(mem, m + 40, 0);
-    wu32(mem, m + 44, 0);
-    wu32(mem, m + 48, 0);
+    wu32(mem, m + 40, 1);
+    wu32(mem, m + 44, 2);
+    wu32(mem, m + 48, 3);
 }
 
 static void f76_coef(uint8_t *mem, uint32_t dst_off, int idx)
@@ -600,6 +586,27 @@ static void sidechain(BS *bs, float a3, int rate, float a5, uint8_t *mem)
     wf32(mem, base + 64, v9);
 }
 
+/* The envelope is not zero-initialized in MC. The codebook stores three
+ * amplitude floors, five half-lives (seconds) and a warm-up duration.
+ * dsx_envelope_ms switches from the fast to the slow pair after warm-up. */
+static void init_envelope(uint8_t *mem)
+{
+    const int cf = INNER + 18660, st = INNER + 18744;
+    const double rate = rf32(mem, cf);
+    const float scale = (float)pow(10.0, -(double)rf32(mem, INNER + 19012) / 20.0);
+    for (int i = 0; i < 3; i++) {
+        float floor_amp = rf32(mem, cf + 4 * (15 + i));
+        float energy = (float)((double)floor_amp * floor_amp * scale);
+        wf32(mem, st + 4 * (1 + 2 * i), energy);
+        wf32(mem, st + 4 * (2 + 2 * i), energy);
+    }
+    for (int i = 0; i < 5; i++) {
+        double samples = rate * rf32(mem, cf + 4 * (1 + i));
+        wf32(mem, st + 4 * (28 + i), (float)pow(0.5, 1.0 / samples));
+    }
+    wu32(mem, st + 132, (uint32_t)(rate * rf32(mem, cf + 4 * 14)));
+}
+
 static void stream_init(uint8_t *mem, const uint8_t *seed, const float *scale,
                         const float *bf)
 {
@@ -645,6 +652,7 @@ static void stream_init(uint8_t *mem, const uint8_t *seed, const float *scale,
     wu32(mem, c + 4500, (uint32_t)bs_read(&bs, 1, 0));
     sidechain(&bs, rf32(mem, c + 4448), (int)ru32(mem, c + 18888),
               rf32(mem, c + 19020), mem);
+    init_envelope(mem);
     bs_read(&bs, 4, 0);
 
     scratch = (int)ru32(mem, c + 956);
@@ -807,15 +815,15 @@ static void work_rates(int in_fs, int out_fs, int *src, int *dst)
     }
 }
 
-EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
-                            DseeCfg *out)
+/* Import needs the same decision, not the 140 KiB stream image. */
+static int configure_source(uint8_t *mem, int mem_size, const DseeSource *s,
+                            DseeCfg *out, int level, int up, int st[16])
 {
-    int st[16];
-    int f76_init, i, rc;
+    int f76_init, rc;
     uint8_t hdr[32];
     int mode, codec, src, dst;
 
-    if (!mem || !s || mem_size < dsee_mem_size())
+    if (!s || !out || (mem && mem_size < dsee_mem_size()))
         return 1;
     if (s->input_fs == 0 || s->output_fs == 0)
         return 1;
@@ -828,8 +836,10 @@ EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
     mode = s->mode;
     work_rates(s->input_fs, s->output_fs, &src, &dst);
 
-    memset(mem, 0, (size_t)mem_size);
-    load_tables(mem);
+    if (mem) {
+        memset(mem, 0, (size_t)mem_size);
+        load_tables(mem);
+    }
 
     rc = check_params(hdr, s->channels, mode, src, dst, codec,
                       s->input_fs, s->vbr, s->abr, s->sb, s->head, s->dcr,
@@ -837,13 +847,40 @@ EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
     if (rc)
         return 10 + rc;
     parse_desc(hdr, st);
-    f76_init = pick_f76(st);
+    if (level != 0 && level < 8)
+        level = 8;
+    if (level > 16)
+        level = 16;
+    f76_init = pick_f76(st, level);
     rc = decide(st, f76_init, out);
     if (rc)
         return 20 + rc;
-    apply_f80_override(out);
-    apply_level_override_f76(out);
+    apply_f80_override(out, up);
+    apply_level_override_f76(out, level);
 
+    return 0;
+}
+
+EXPORT int dsee_plan_source(const DseeSource *s, DseeCfg *out, int level, int up,
+                            int *chosen_level)
+{
+    int st[16];
+    int rc = configure_source(NULL, 0, s, out, level, up, st);
+    if (!rc && chosen_level)
+        *chosen_level = st[15];
+    return rc;
+}
+
+EXPORT int dsee_open_source_with_overrides(uint8_t *mem, int mem_size,
+                                           const DseeSource *s, DseeCfg *out,
+                                           int level, int up)
+{
+    int st[16], i, rc;
+    if (!mem)
+        return 1;
+    rc = configure_source(mem, mem_size, s, out, level, up, st);
+    if (rc)
+        return rc;
     alloc_buffers(mem);
     f76_tables(mem, st[15]);
     wu32(mem, 0, 2);
@@ -866,6 +903,13 @@ EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
     wu32(mem, 19100, (uint32_t)st[12]);
     wf32(mem, 19104, out->gain_b);
     wf32(mem, 19108, out->gain_c);
+    /* MC routes the offset once, after path selection: F76 consumes dB
+       (band_gain8), whereas standalone F80 consumes a linear AGC gain.
+       In a cascade F80 must see unity, not the raw dB value. */
+    wf32(mem, 19112, out->f76 ? out->gain_c : 0.0f);
+    out->gain_e = out->f80 && !out->f76
+                      ? (float)pow(10.0, (double)out->gain_c / 20.0)
+                      : 1.0f;
     wf32(mem, 19116, out->gain_e);
     wu32(mem, 19384, 3);
 
@@ -875,4 +919,11 @@ EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
     if (out->f80 || out->f76)
         stream_init(mem, (const uint8_t *)dsee_seed, dsee_scale, dsee_bf);
     return 0;
+}
+
+EXPORT int dsee_open_source(uint8_t *mem, int mem_size, const DseeSource *s,
+                            DseeCfg *out)
+{
+    return dsee_open_source_with_overrides(mem, mem_size, s, out,
+                                           g_level_override, g_f80_override);
 }

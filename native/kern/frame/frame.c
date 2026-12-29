@@ -2,6 +2,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef __AVX__
+#include <immintrin.h>
+#endif
 
 #ifdef _WIN32
 #include <windows.h>
@@ -25,6 +28,7 @@ static double dsee_now(void)
 #endif
 
 #include "dsx.h"
+#include "dsx_layout.h"
 #include "mem_io.h"
 
 #define EXPORT __declspec(dllexport)
@@ -35,14 +39,32 @@ void dsee_heq(float *ring0, float *ring1, float *hist0, float *hist1, int *lag,
 void dsee_frame(uint8_t *mem, const int32_t *in, int n_in, int n_out,
                 int n_in_ch, int n_out_ch, float *pcm);
 
-/* Soft clamp to Q31 then back to f32 — shared by hop loop and dsee_frame. */
-static void dsee_quant_frame(float *frame, int n)
+/* The file sink consumes the integer directly. The float API converts
+ * it back exactly, so re-packing that float would give the same integer. */
+static void dsee_quant_frame(float *frame, int n, int32_t *q31)
 {
-    float hi;
-    uint32_t hib = 0x3f7fffffu;
-    int i;
-    memcpy(&hi, &hib, 4);
-    for (i = 0; i < n; i++) {
+    const float hi = 0x1.fffffep-1f;
+    int i = 0;
+#ifdef __AVX__
+    /* The clamped f32 times 2^31 is exact. Truncation removes bits,
+     * so the integer still needs at most 24 significant bits. Both the
+     * conversion back and the power-of-two scaling are therefore exact.
+     * Go through integer zero even for -0 and tiny negative samples. */
+    for (; i + 8 <= n; i += 8) {
+        __m256 v = _mm256_loadu_ps(frame + i);
+        if (_mm256_movemask_ps(_mm256_cmp_ps(v, v, _CMP_UNORD_Q)))
+            break;
+        v = _mm256_min_ps(_mm256_set1_ps(hi), v);
+        v = _mm256_max_ps(_mm256_set1_ps(-1.f), v);
+        __m256i iv = _mm256_cvttps_epi32(_mm256_mul_ps(v, _mm256_set1_ps(0x1p31f)));
+        if (q31)
+            _mm256_storeu_si256((__m256i *)(q31 + i), iv);
+        else
+            _mm256_storeu_ps(frame + i,
+                _mm256_mul_ps(_mm256_cvtepi32_ps(iv), _mm256_set1_ps(0x1p-31f)));
+    }
+#endif
+    for (; i < n; i++) {
         float v = frame[i];
         int iv;
         if (v >= hi)
@@ -51,17 +73,22 @@ static void dsee_quant_frame(float *frame, int n)
             iv = -2147483647 - 1;
         else
             iv = (int)((double)v * 2147483648.0);
-        frame[i] = (float)((double)iv / 2147483648.0);
+        if (q31)
+            q31[i] = iv;
+        else
+            frame[i] = (float)((double)iv / 2147483648.0);
     }
 }
 
 static void heq_i32_to_f32(const int32_t *heq, float *frame, int n_in, int n_out)
 {
     int i;
-    for (i = 0; i < n_out; i++)
+    for (i = n_in; i < n_out; i++)
         frame[i] = 0.f;
+    /* Rounding i32 to f32 commutes with this exact exponent shift:
+     * every nonzero scaled input is normal, even after rounding. */
     for (i = 0; i < n_in; i++)
-        frame[i] = (float)((double)heq[i] * 0x1p-31);
+        frame[i] = (float)heq[i] * 0x1p-31f;
 }
 
 /* 1 = HEQ on (default); 0 = dry pass-through (advanced bypass). */
@@ -72,43 +99,46 @@ __declspec(dllexport) void dsee_set_heq_enabled(int enabled)
     g_heq_enabled = enabled ? 1 : 0;
 }
 
-static int process_i32(uint8_t *mem, float *ring0, float *ring1, float *hist0,
-                       float *hist1, int *lag, int *hidx, const int *delay,
-                       double gain, const int32_t *pcm, int hops, int n_in,
-                       int n_out, int n_in_ch, int n_out_ch, float *out)
+EXPORT int dsee_heq_enabled(void)
 {
+    return g_heq_enabled;
+}
+
+/* Internal Rust entry point. Exactly one disjoint output slice is live.
+ * Q31 output uses one reusable float hop, never a type-punned i32 buffer. */
+int dsee_process_blocks(uint8_t *mem, float *ring0, float *ring1,
+                        float *hist0, float *hist1, int *lag, int *hidx,
+                        const int *delay, double gain, const int32_t *pcm,
+                        int hops, int n_in, int n_out, int n_in_ch,
+                        int n_out_ch, float *out, int32_t *q31)
+{
+    float scratch[2 * 512];
+    int32_t heq[2 * 512];
     int h;
-    int32_t *heq;
-    float *frame;
-    if (hops < 0 || n_in < 2 || (n_in & 1) || n_out < 1)
+    if (hops < 0 || n_in < 2 || (n_in & 1) || n_in > 1024 || n_out < n_in ||
+        (hops && !out && !q31) || (q31 && (out || n_out > 1024)))
         return 1;
-    heq = (int32_t *)malloc((size_t)n_in * sizeof(int32_t));
-    frame = (float *)malloc((size_t)n_out * sizeof(float));
-    if (!heq || !frame) {
-        free(heq);
-        free(frame);
-        return 2;
-    }
     {
         /* DSEE_PROFILE = hop totals only. F80 sub-timers use F80_DETAIL. */
         int do_prof = getenv("DSEE_PROFILE") != NULL;
         double sec_heq = 0, sec_f76 = 0, sec_f80 = 0, sec_quant = 0, t0;
-        int f76_on = (int)dsx_ru32(mem, 76);
-        int f80_on = (int)dsx_ru32(mem, 80);
+        int f76_on = (int)dsx_ru32(mem, DSX_OFF_F76_ENABLE);
+        int f80_on = (int)dsx_ru32(mem, DSX_OFF_F80_ENABLE);
+        int detail = f80_on && getenv("F80_DETAIL") != NULL;
         for (h = 0; h < hops; h++) {
+            float *frame = q31 ? scratch : out + (size_t)h * n_out;
             const int32_t *hop_pcm = pcm + (size_t)h * n_in;
             if (do_prof)
                 t0 = dsee_now();
             if (g_heq_enabled) {
                 dsee_heq(ring0, ring1, hist0, hist1, lag, hidx, delay, gain,
                          hop_pcm, heq, n_in / 2);
-            } else {
-                memcpy(heq, hop_pcm, (size_t)n_in * sizeof(int32_t));
+                hop_pcm = heq;
             }
             if (do_prof)
                 sec_heq += dsee_now() - t0;
 
-            heq_i32_to_f32(heq, frame, n_in, n_out);
+            heq_i32_to_f32(hop_pcm, frame, n_in, n_out);
 
             if (f76_on) {
                 if (do_prof)
@@ -120,17 +150,16 @@ static int process_i32(uint8_t *mem, float *ring0, float *ring1, float *hist0,
             if (f80_on) {
                 if (do_prof)
                     t0 = dsee_now();
-                dsee_f80_pipeline(mem, frame, n_in_ch, n_out_ch);
+                dsx_f80_hop(mem, frame, n_in_ch, n_out_ch, detail);
                 if (do_prof)
                     sec_f80 += dsee_now() - t0;
             }
 
             if (do_prof)
                 t0 = dsee_now();
-            dsee_quant_frame(frame, n_out);
+            dsee_quant_frame(frame, n_out, q31 ? q31 + (size_t)h * n_out : NULL);
             if (do_prof)
                 sec_quant += dsee_now() - t0;
-            memcpy(out + (size_t)h * n_out, frame, (size_t)n_out * sizeof(float));
         }
         if (do_prof) {
             fprintf(stderr,
@@ -141,8 +170,6 @@ static int process_i32(uint8_t *mem, float *ring0, float *ring1, float *hist0,
             fflush(stderr);
         }
     }
-    free(heq);
-    free(frame);
     return 0;
 }
 
@@ -152,8 +179,8 @@ EXPORT int dsee_process_i32(uint8_t *mem, float *ring0, float *ring1,
                             int hops, int n_in, int n_out, int n_in_ch,
                             int n_out_ch, float *out)
 {
-    return process_i32(mem, ring0, ring1, hist0, hist1, lag, hidx, delay, gain,
-                       pcm, hops, n_in, n_out, n_in_ch, n_out_ch, out);
+    return dsee_process_blocks(mem, ring0, ring1, hist0, hist1, lag, hidx, delay,
+                               gain, pcm, hops, n_in, n_out, n_in_ch, n_out_ch, out, NULL);
 }
 
 EXPORT void dsee_frame(uint8_t *mem, const int32_t *in, int n_in, int n_out,
@@ -161,5 +188,5 @@ EXPORT void dsee_frame(uint8_t *mem, const int32_t *in, int n_in, int n_out,
 {
     heq_i32_to_f32(in, pcm, n_in, n_out);
     dsee_dsp(mem, pcm, n_in_ch, n_out_ch);
-    dsee_quant_frame(pcm, n_out);
+    dsee_quant_frame(pcm, n_out, NULL);
 }

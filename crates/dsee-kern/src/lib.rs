@@ -33,7 +33,7 @@ pub use prepare::{
     TrackAnalysis,
 };
 pub use process::{
-    pipeline_slot_cost, process_file, process_file_with_progress, process_pcm,
+    pipeline_slot_cost, process_album, process_file, process_file_with_progress, process_pcm,
     process_pcm_with_progress, ProcessReport, ProcessRequest, StageTiming,
 };
 pub use wav::{normalize_bits, write_wav};

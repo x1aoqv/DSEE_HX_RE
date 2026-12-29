@@ -70,8 +70,24 @@ unsafe extern "C" {
         s: *const DseeSource,
         out: *mut DseeCfg,
     ) -> c_int;
+    pub fn dsee_plan_source(
+        s: *const DseeSource,
+        out: *mut DseeCfg,
+        level: c_int,
+        up: c_int,
+        chosen_level: *mut c_int,
+    ) -> c_int;
+    pub fn dsee_open_source_with_overrides(
+        mem: *mut u8,
+        mem_size: c_int,
+        s: *const DseeSource,
+        out: *mut DseeCfg,
+        level: c_int,
+        up: c_int,
+    ) -> c_int;
     pub fn dsee_heq_delays(rate: c_int, delay: *mut c_int) -> c_int;
     pub fn dsee_heq_gain(bits: c_int, gain: *mut c_float) -> c_int;
+    pub fn dsee_heq_source_gain(codec: c_int, abr: c_int, bits: c_int, gain: *mut c_float) -> c_int;
     pub fn dsee_heq(
         ring0: *mut c_float,
         ring1: *mut c_float,
@@ -85,7 +101,7 @@ unsafe extern "C" {
         out: *mut i32,
         nframe: c_int,
     );
-    pub fn dsee_process_i32(
+    pub fn dsee_process_blocks(
         mem: *mut u8,
         ring0: *mut c_float,
         ring1: *mut c_float,
@@ -102,6 +118,7 @@ unsafe extern "C" {
         n_in_ch: c_int,
         n_out_ch: c_int,
         out: *mut c_float,
+        q31: *mut i32,
     ) -> c_int;
     pub fn dsee_fill_source(
         facts: *const DseeMediaFacts,
@@ -114,6 +131,7 @@ unsafe extern "C" {
     pub fn dsee_set_level_override(level: c_int);
     /// 1 = HEQ on; 0 = bypass.
     pub fn dsee_set_heq_enabled(enabled: c_int);
+    pub fn dsee_heq_enabled() -> c_int;
     /// 0 = auto; 1 = force F80 off; 2/4 = force F80 on.
     pub fn dsee_set_f80_override(up: c_int);
 }

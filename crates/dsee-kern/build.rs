@@ -17,7 +17,6 @@ fn main() {
     build
         .std("c11")
         .flag_if_supported("-ffp-contract=off")
-        .flag_if_supported("-fopenmp")
         .flag_if_supported("-mavx")
         .flag_if_supported("-mfma")
         .opt_level(3)
@@ -53,10 +52,6 @@ fn main() {
     }
 
     build.compile("dsee_c_ref");
-    // OpenMP for per-slot F76/F80 channel parallelism.
-    // Dynamic libgomp — pack-portable.ps1 must ship its MinGW DLL closure.
-    println!("cargo:rustc-link-lib=gomp");
-    println!("cargo:rustc-link-arg=-fopenmp");
 }
 
 fn which(name: &str) -> bool {

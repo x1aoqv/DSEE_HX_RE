@@ -14,7 +14,7 @@ use std::os::windows::process::CommandExt;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
+pub(crate) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut c = Command::new(program);
     #[cfg(windows)]
     {
@@ -243,6 +243,28 @@ fn bits_from_stream(a: &serde_json::Value) -> i32 {
 }
 
 pub fn probe(path: &Path) -> Result<MediaInfo> {
+    Ok(probe_file(path)?.info)
+}
+
+// Keep stream topology with the same probe that supplied the DSP facts.
+// A codec name alone cannot rule out attached pictures or additional streams.
+#[derive(Clone)]
+pub(crate) struct FileProbe {
+    pub info: MediaInfo,
+    pub single_compressed_audio: bool,
+}
+
+fn single_compressed_audio(v: &serde_json::Value) -> bool {
+    let Some([a]) = v["streams"].as_array().map(Vec::as_slice) else {
+        return false;
+    };
+    a["codec_type"] == "audio" && matches!(
+        (v["format"]["format_name"].as_str(), a["codec_name"].as_str()),
+        (Some("mp3"), Some("mp3")) | (Some("flac"), Some("flac"))
+    )
+}
+
+pub(crate) fn probe_file(path: &Path) -> Result<FileProbe> {
     let ffprobe = ffprobe_path()?;
     let out = command(&ffprobe)
         .args([
@@ -292,7 +314,7 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         .and_then(|s| s.to_str())
         .map(|s| s.to_lowercase().contains("cbr"))
         .unwrap_or(false);
-    Ok(MediaInfo {
+    let info = MediaInfo {
         rate,
         channels,
         bits,
@@ -300,6 +322,10 @@ pub fn probe(path: &Path) -> Result<MediaInfo> {
         codec_name,
         path_has_cbr,
         duration,
+    };
+    Ok(FileProbe {
+        info,
+        single_compressed_audio: single_compressed_audio(&v),
     })
 }
 
@@ -322,7 +348,6 @@ pub fn to_facts(m: &MediaInfo) -> DseeMediaFacts {
 pub struct S32leDecodeStream {
     child: Child,
     reader: BufReader<std::process::ChildStdout>,
-    byte_carry: Vec<u8>,
 }
 
 impl S32leDecodeStream {
@@ -368,25 +393,22 @@ impl S32leDecodeStream {
         Ok(Self {
             child,
             reader: BufReader::with_capacity(1024 * 1024, stdout),
-            byte_carry: Vec::new(),
         })
     }
 
     /// Read up to `dst.len()` interleaved i32 samples. Returns samples read (0 = EOF).
     /// Always returns a multiple of 2 (stereo frames); drops a trailing orphan sample.
     pub fn read_samples(&mut self, dst: &mut [i32]) -> Result<usize> {
-        if dst.is_empty() {
-            return Ok(0);
-        }
-        let mut byte_buf = vec![0u8; dst.len() * 4];
+        // Request whole stereo frames, even for an odd-sized caller buffer.
+        // Only EOF can end a read early; a truncated final frame is ignored.
+        let n = dst.len() & !1;
+        let dst = &mut dst[..n];
+        // SAFETY: exclusive initialized i32 slice, every bit pattern is valid,
+        // u8 has alignment 1 and the borrow ends before dst is read as i32.
+        let byte_buf = unsafe {
+            std::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u8>(), std::mem::size_of_val(dst))
+        };
         let mut filled = 0usize;
-
-        // Drain carry first.
-        while !self.byte_carry.is_empty() && filled < byte_buf.len() {
-            byte_buf[filled] = self.byte_carry.remove(0);
-            filled += 1;
-        }
-
         while filled < byte_buf.len() {
             match self.reader.read(&mut byte_buf[filled..]) {
                 Ok(0) => break,
@@ -396,30 +418,10 @@ impl S32leDecodeStream {
             }
         }
 
-        let usable = filled - (filled % 4);
-        let rem = filled - usable;
-        if rem > 0 {
-            self.byte_carry.clear();
-            self.byte_carry.extend_from_slice(&byte_buf[usable..filled]);
-        }
-
-        let mut n_samp = usable / 4;
-        if n_samp % 2 == 1 {
-            // Keep last 4 bytes as carry so we don't drop a channel mid-frame forever.
-            let start = (n_samp - 1) * 4;
-            self.byte_carry
-                .splice(0..0, byte_buf[start..start + 4].iter().copied());
-            n_samp -= 1;
-        }
-
-        for i in 0..n_samp {
-            let o = i * 4;
-            dst[i] = i32::from_le_bytes([
-                byte_buf[o],
-                byte_buf[o + 1],
-                byte_buf[o + 2],
-                byte_buf[o + 3],
-            ]);
+        let n_samp = filled / 8 * 2;
+        #[cfg(target_endian = "big")]
+        for v in &mut dst[..n_samp] {
+            *v = i32::from_le(*v);
         }
         Ok(n_samp)
     }
@@ -463,4 +465,31 @@ pub fn decode_s32le_stereo_ar(path: &Path, ar: Option<i32>) -> Result<Vec<i32>> 
     }
     stream.finish()?;
     Ok(pcm)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::single_compressed_audio;
+    use serde_json::json;
+
+    #[test]
+    fn streaming_requires_matching_container_and_only_one_audio_stream() {
+        for codec in ["mp3", "flac"] {
+            let mut v = json!({
+                "format": {"format_name": codec},
+                "streams": [{"codec_type": "audio", "codec_name": codec}]
+            });
+            assert!(single_compressed_audio(&v));
+            v["format"]["format_name"] = json!("matroska");
+            assert!(!single_compressed_audio(&v));
+            v["format"]["format_name"] = json!(codec);
+            v["streams"].as_array_mut().unwrap().push(json!({
+                "codec_type": "video", "disposition": {"attached_pic": 1}
+            }));
+            assert!(!single_compressed_audio(&v));
+            v["streams"][1] = v["streams"][0].clone();
+            assert!(!single_compressed_audio(&v));
+        }
+        assert!(!single_compressed_audio(&json!({})));
+    }
 }

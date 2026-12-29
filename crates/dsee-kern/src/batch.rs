@@ -1,8 +1,7 @@
 //! Multi-track batch with CPU-slot admission (look-ahead fill).
 //!
-//! Stereo F76-only costs 1 slot; any path with F80 costs 2 (OpenMP L/R).
-//! When a free slot cannot start the head-of-queue job, scan forward for a
-//! cheaper job that fits — do not idle-wait on a 2-slot head.
+//! Each DSP pipeline uses one worker. Explicit slot weights can still reserve
+//! extra capacity, e.g. for expensive export codecs.
 
 use crate::error::{DseeError, Result};
 use crate::prepare::{ensure_prepared, process_file_cached};
@@ -22,7 +21,7 @@ pub struct BatchItem {
     pub output: PathBuf,
     pub output_rate: i32,
     pub output_bits: String,
-    /// From import analyze; F80 → 2, else 1. 0 = compute via ensure_prepared.
+    /// Optional reservation. Zero defaults to one worker per file.
     pub slot_cost: usize,
 }
 
@@ -241,7 +240,7 @@ fn start_fitting<'scope, 'env>(
                 output_bits: &bits,
                 enable: true,
             };
-            // Prefer import-cached Session (skips open_source).
+            // Prefer the import plan (skips ffprobe); open only on this worker.
             let _ = ensure_prepared(&item.input, item.output_rate, &bits);
             let result = process_file_cached(
                 &req,
@@ -288,23 +287,13 @@ where
 
     let mut queue: VecDeque<Planned> = VecDeque::with_capacity(total);
     for item in items {
-        let cost = if item.slot_cost > 0 {
-            item.slot_cost.clamp(1, slots)
-        } else if let Ok(a) =
-            ensure_prepared(&item.input, item.output_rate, &item.output_bits)
-        {
-            a.slot_cost.clamp(1, slots)
-        } else {
-            2usize.min(slots).max(1)
-        };
+        // Preparation happens on the worker, not serially during admission.
+        let cost = item.slot_cost.clamp(1, slots);
         queue.push_back(Planned {
             item: item.clone(),
             cost,
         });
     }
-
-    let prev_omp = std::env::var_os("OMP_NUM_THREADS");
-    std::env::set_var("OMP_NUM_THREADS", "2");
 
     let (tx, rx) = mpsc::channel::<BatchEvent>();
     let mut free = slots;
@@ -372,11 +361,6 @@ where
             }
         }
     });
-
-    match prev_omp {
-        Some(v) => std::env::set_var("OMP_NUM_THREADS", v),
-        None => std::env::remove_var("OMP_NUM_THREADS"),
-    }
 
     ok.sort_by(|a, b| a.input.cmp(&b.input));
     errors.sort_by(|a, b| a.0.cmp(&b.0));

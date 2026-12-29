@@ -61,9 +61,21 @@ DSEE_API int dsee_mode(int enable, int device_rate, int codec);
 DSEE_API int dsee_open_source(uint8_t *mem, int mem_size,
                               const DseeSource *s, DseeCfg *out);
 
+/** Decision only: same flags, rates and level, no stream state or gain_e. */
+DSEE_API int dsee_plan_source(const DseeSource *s, DseeCfg *out, int level, int up,
+                               int *chosen_level);
+
+/** Per-open level and F80 overrides; does not touch legacy C defaults. */
+DSEE_API int dsee_open_source_with_overrides(uint8_t *mem, int mem_size,
+                                             const DseeSource *s, DseeCfg *out,
+                                             int level, int up);
+
 DSEE_API int dsee_heq_delays(int rate, int *delay );
 
 DSEE_API int dsee_heq_gain(int bits, float *gain);
+
+/** HEQ for a source descriptor: original filter codec, abr in kb/s. */
+DSEE_API int dsee_heq_source_gain(int codec, int abr, int bits, float *gain);
 
 DSEE_API int dsee_process_i32(
     uint8_t *mem, float *ring0, float *ring1, float *hist0, float *hist1,
@@ -74,6 +86,7 @@ DSEE_API int dsee_process_i32(
 DSEE_API void dsee_set_level_override(int level);
 /** 1 = HEQ on (default); 0 = bypass HEQ. */
 DSEE_API void dsee_set_heq_enabled(int enabled);
+DSEE_API int dsee_heq_enabled(void);
 /** 0 = auto; 1 = force F80 off; 2/4 = force F80 on. */
 DSEE_API void dsee_set_f80_override(int up);
 

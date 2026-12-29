@@ -6,6 +6,19 @@
 #define DSX_CTX 84
 #define DSX_SLOT 2164
 
+/* Absolute workspace ranges shared by alloc_buffers and stereo dispatch. */
+#define F76_AUDIO_BASE 5120
+#define F76_GATHER_BYTES 512
+#define F76_HISTORY_BYTES 1344
+#define F76_AUDIO_STRIDE (F76_GATHER_BYTES + F76_HISTORY_BYTES)
+#define F76_AUDIO_END (F76_AUDIO_BASE + 2 * F76_AUDIO_STRIDE)
+#define F80_AUDIO_BASE 9680
+#define F80_OUTPUT_BYTES 2992
+#define F80_INPUT_BYTES 1232
+#define F80_FIR_BYTES 44
+#define F80_AUDIO_STRIDE (F80_OUTPUT_BYTES + F80_INPUT_BYTES + F80_FIR_BYTES)
+#define F80_AUDIO_END (F80_AUDIO_BASE + 2 * F80_AUDIO_STRIDE)
+
 /* mem+4: channel / slot count; mem+8: level; mem+32: upsample gate; mem+76/80: enables */
 #define DSX_OFF_NSLOTS 4
 #define DSX_OFF_LEVEL 8

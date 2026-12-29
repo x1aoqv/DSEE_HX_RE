@@ -1,7 +1,7 @@
-//! Import-time analyze + Session cache so batch process can skip open_source.
+//! Import caches immutable decisions only. Workers own the mutable DSP state.
 
 use crate::error::{DseeError, Result};
-use crate::ffi::{dsee_set_f80_override, dsee_set_heq_enabled};
+use crate::ffi::dsee_set_heq_enabled;
 use crate::media::{self, MediaInfo};
 use crate::process::{self, ProcessReport, ProcessRequest};
 use crate::wav;
@@ -64,7 +64,6 @@ pub fn set_advanced_dsp(
     FILE_OUTPUT_CODEC.store(normalize_file_codec(file_codec), Ordering::SeqCst);
     unsafe {
         dsee_set_heq_enabled(if heq { 1 } else { 0 });
-        dsee_set_f80_override(f80v);
     }
 }
 
@@ -109,32 +108,40 @@ pub struct TrackAnalysis {
     pub slot_cost: usize,
     /// DSX path on (F76 and/or F80). False still allows HEQ-only process when `processable`.
     pub active: bool,
-    /// Session cached / batch can run (includes MC-style HEQ-only when DSX inactive).
+    /// Plan cached / batch can run (includes MC-style HEQ-only when DSX inactive).
     pub processable: bool,
     pub error: Option<String>,
 }
 
-#[derive(Clone, Eq, PartialEq, Hash)]
-struct PrepKey {
-    path: PathBuf,
-    output_rate: i32,
-    output_bits: String,
-}
-
+// The UI has exactly one active plan per source. Key by path so changing
+// a setting or removing a row never scans every other session in the queue.
+#[derive(Clone)]
 struct Prepared {
-    info: MediaInfo,
-    session: process::Session,
+    probe: media::FileProbe,
+    level_override: i32,
     analysis: TrackAnalysis,
 }
 
-static CACHE: Mutex<Option<HashMap<PrepKey, Prepared>>> = Mutex::new(None);
-
-fn cache() -> std::sync::MutexGuard<'static, Option<HashMap<PrepKey, Prepared>>> {
-    let mut g = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    if g.is_none() {
-        *g = Some(HashMap::new());
+impl Prepared {
+    fn open(&self) -> Result<process::Session> {
+        // Auto (0) must not be replaced with the observed F76 level. The
+        // explicit override can change routing even for the same level.
+        process::open_session_with_overrides(
+            &self.probe.info, self.analysis.output_rate, &self.analysis.output_bits,
+            true, self.level_override, self.analysis.up_factor,
+        )
     }
-    g
+
+    fn matches(&self, rate: i32, bits: &str) -> bool {
+        self.analysis.output_rate == rate && self.analysis.output_bits == bits
+    }
+}
+
+static CACHE: std::sync::LazyLock<Mutex<HashMap<PathBuf, Prepared>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cache() -> std::sync::MutexGuard<'static, HashMap<PathBuf, Prepared>> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// MC work_rates family for UI/output selection (≤48k: %4000→48 else→44.1).
@@ -185,6 +192,7 @@ fn same_rate_out(in_fs: i32) -> i32 {
     }
 }
 
+#[cfg(test)]
 fn level_from_mem(mem: &[u8]) -> i32 {
     let off = 4 + 15 * 4;
     if mem.len() < off + 4 {
@@ -193,28 +201,8 @@ fn level_from_mem(mem: &[u8]) -> i32 {
     i32::from_le_bytes([mem[off], mem[off + 1], mem[off + 2], mem[off + 3]])
 }
 
-fn with_level_override<T>(level: Option<i32>, f: impl FnOnce() -> T) -> T {
-    unsafe {
-        crate::ffi::dsee_set_level_override(level.unwrap_or(0));
-    }
-    let out = f();
-    unsafe {
-        crate::ffi::dsee_set_level_override(0);
-    }
-    out
-}
-
-fn try_open(
-    info: &MediaInfo,
-    output_rate: i32,
-    bits: &str,
-    level_override: Option<i32>,
-) -> Result<(process::Session, i32)> {
-    with_level_override(level_override, || {
-        let sess = process::open_session_pub(info, output_rate, bits, true)?;
-        let level = level_from_mem(&sess.mem);
-        Ok((sess, level))
-    })
+pub(crate) fn f80_force() -> i32 {
+    F80_FORCE.load(Ordering::SeqCst)
 }
 
 fn inactive_analysis(
@@ -246,12 +234,22 @@ fn inactive_analysis(
     }
 }
 
-/// Probe file, discover F76/F80/level/allowed ups, open once for chosen plan, cache Session.
+/// Probe file, discover F76/F80/level/allowed ups, cache only the chosen plan.
 pub fn analyze_track(
     path: &Path,
     up_factor: Option<i32>,
     output_bits: &str,
     level_override: Option<i32>,
+) -> Result<TrackAnalysis> {
+    analyze_impl(path, up_factor, output_bits, level_override, None)
+}
+
+fn analyze_impl(
+    path: &Path,
+    up_factor: Option<i32>,
+    output_bits: &str,
+    level_override: Option<i32>,
+    probed_info: Option<media::FileProbe>,
 ) -> Result<TrackAnalysis> {
     let bits_str = if output_bits.trim().is_empty() {
         "24".to_string()
@@ -262,61 +260,50 @@ pub fn analyze_track(
     // Drop prior plans for this path (rate/bits changes).
     drop_prepared(path);
 
-    let info = media::probe(path)?;
+    let file = match probed_info {
+        Some(file) => file,
+        None => media::probe_file(path)?,
+    };
+    let info = &file.info;
     let in_fs = info.rate;
     if in_fs <= 0 {
         return Err(DseeError::Msg("invalid input sample rate".into()));
     }
 
+    let f80_force = f80_force();
+    let level_override = level_override.unwrap_or(0);
     // Discover allowed F80 ups with minimal opens (×4 then ×2).
     let mut allowed_ups = Vec::new();
-    let mut probed: HashMap<i32, (bool, bool, bool, i32, i32)> = HashMap::new(); // out -> active,f76,f80,level,mode
+    // There are only two candidates; on hi-res sources both can map to
+    // the same rate. Share only probe flags, never the forced final session.
+    let probe = |out| {
+        let (cfg, _, _) = process::plan_session(info, out, &bits_str, level_override, f80_force).ok()?;
+        let active = cfg.active != 0;
+        Some((active && cfg.f80 != 0, active && cfg.f76 != 0 && cfg.f80 == 0))
+    };
+    let mut last_probe = None;
     for up in [4i32, 2] {
         let out = output_rate_for_up(in_fs, up);
-        if probed.contains_key(&out) {
-            if allowed_ups.contains(&up) || probed[&out].2 {
-                if !allowed_ups.contains(&up) && probed[&out].0 && probed[&out].2 {
-                    allowed_ups.push(up);
-                }
-            }
-            continue;
-        }
-        if let Ok((sess, level)) = try_open(&info, out, &bits_str, level_override) {
-            let active = sess.cfg.active != 0;
-            let f76 = sess.cfg.f76 != 0;
-            let f80 = sess.cfg.f80 != 0;
-            let mode = sess.source.mode;
-            if active && f80 {
+        let flags = match last_probe {
+            Some((rate, flags)) if rate == out => Some(flags),
+            _ => probe(out),
+        };
+        if let Some(flags) = flags {
+            last_probe = Some((out, flags));
+            if flags.0 {
                 allowed_ups.push(up);
             }
-            probed.insert(out, (active, f76, f80, level, mode));
-            drop(sess);
         }
     }
-    allowed_ups.sort_unstable();
-    allowed_ups.dedup();
-
+    allowed_ups.reverse();
     let same_out = same_rate_out(in_fs);
-    let mut same_rate_repair = false;
-    if !probed.contains_key(&same_out) {
-        if let Ok((sess, level)) = try_open(&info, same_out, &bits_str, level_override) {
-            let active = sess.cfg.active != 0;
-            let f76 = sess.cfg.f76 != 0;
-            let f80 = sess.cfg.f80 != 0;
-            if active && f76 && !f80 {
-                same_rate_repair = true;
-            }
-            probed.insert(
-                same_out,
-                (active, f76, f80, level, sess.source.mode),
-            );
-            drop(sess);
-        }
-    } else if let Some(&(active, f76, f80, _, _)) = probed.get(&same_out) {
-        same_rate_repair = active && f76 && !f80;
-    }
+    // Only the fallback branches below inspect same-rate capability. Avoid
+    // even the descriptor-only probe on every other path.
+    let same_rate_repair = || match last_probe {
+        Some((rate, (_, repair))) if rate == same_out => repair,
+        _ => probe(same_out).is_some_and(|(_, repair)| repair),
+    };
 
-    let f80_force = F80_FORCE.load(Ordering::SeqCst);
     // Default (auto) matches Music Center:
     //   ≤48 kHz → prefer max F80; hi-res content → same-rate (often inactive for
     //   lossless mode-2), never auto-pick F80 on already-hi-res sources.
@@ -333,12 +320,12 @@ pub fn analyze_track(
             (u, output_rate_for_up(in_fs, u))
         } else if allowed_ups.contains(&u) {
             (u, output_rate_for_up(in_fs, u))
-        } else if same_rate_repair {
+        } else if same_rate_repair() {
             (1, same_out)
         } else {
             return Ok(inactive_analysis(
                 path,
-                &info,
+                info,
                 &bits_str,
                 allowed_ups,
                 1,
@@ -349,12 +336,12 @@ pub fn analyze_track(
         (1, same_out)
     } else if let Some(&u) = allowed_ups.iter().rev().next() {
         (u, output_rate_for_up(in_fs, u))
-    } else if same_rate_repair {
+    } else if same_rate_repair() {
         (1, same_out)
     } else {
         return Ok(inactive_analysis(
             path,
-            &info,
+            info,
             &bits_str,
             allowed_ups,
             1,
@@ -371,30 +358,16 @@ pub fn analyze_track(
         allowed_ups
     };
 
-    // Final open: align C F80 override with chosen factor so advanced
-    // 2×/4× can force F80 even when decide() would leave it off (e.g. mode-2).
-    let (sess, level) = {
-        let prev = F80_FORCE.load(Ordering::SeqCst);
-        let hint = if chosen_up == 2 || chosen_up == 4 {
-            chosen_up
-        } else if chosen_up <= 1 {
-            1
-        } else {
-            prev
-        };
-        unsafe {
-            dsee_set_f80_override(hint);
-        }
-        let opened = try_open(&info, out_rate, &bits_str, level_override);
-        unsafe {
-            dsee_set_f80_override(prev);
-        }
+    // Never publish this track's hint as a process-wide override. Other
+    // workers can probe or open different F76/F80 combinations concurrently.
+    let (cfg, mode, level) = {
+        let opened = process::plan_session(info, out_rate, &bits_str, level_override, chosen_up);
         match opened {
             Ok(v) => v,
             Err(DseeError::Inactive) => {
                 return Ok(inactive_analysis(
                     path,
-                    &info,
+                    info,
                     &bits_str,
                     allowed_ups,
                     chosen_up,
@@ -404,11 +377,9 @@ pub fn analyze_track(
             Err(e) => return Err(e),
         }
     };
-    let f76 = sess.cfg.f76 != 0;
-    let f80 = sess.cfg.f80 != 0;
-    let mode = sess.source.mode;
-    let dsx_active = sess.cfg.active != 0;
-    let slot_cost = if f80 { 2 } else { 1 };
+    let f76 = cfg.f76 != 0;
+    let f80 = cfg.f80 != 0;
+    let dsx_active = cfg.active != 0;
     let analysis = TrackAnalysis {
         path: path.display().to_string(),
         input_rate: in_fs,
@@ -423,23 +394,18 @@ pub fn analyze_track(
         output_bits: bits_str.clone(),
         same_rate_repair: chosen_up <= 1 || (f76 && !f80),
         allowed_ups,
-        slot_cost,
+        slot_cost: 1,
         active: dsx_active,
         // HEQ-only when DSX off — matches Music Center for hi-res lossless same-rate.
         processable: true,
         error: None,
     };
 
-    let key = PrepKey {
-        path: path.to_path_buf(),
-        output_rate: out_rate,
-        output_bits: bits_str,
-    };
-    cache().as_mut().unwrap().insert(
-        key,
+    cache().insert(
+        path.to_path_buf(),
         Prepared {
-            info,
-            session: sess,
+            probe: file,
+            level_override,
             analysis: analysis.clone(),
         },
     );
@@ -447,33 +413,34 @@ pub fn analyze_track(
 }
 
 pub fn drop_prepared(path: &Path) {
-    let mut g = cache();
-    let map = g.as_mut().unwrap();
-    map.retain(|k, _| k.path != path);
+    cache().remove(path);
 }
 
 pub fn clear_prepared() {
-    if let Some(m) = cache().as_mut() {
-        m.clear();
+    cache().clear();
+}
+
+/// Album preflight must not consume per-track overrides, even on failure.
+pub(crate) fn album_session(item: &crate::BatchItem) -> Result<(MediaInfo, process::Session)> {
+    ensure_prepared(&item.input, item.output_rate, &item.output_bits)?;
+    let plan = cache().get(&item.input)
+        .filter(|p| p.matches(item.output_rate, &item.output_bits))
+        .cloned()
+        .ok_or_else(|| DseeError::Msg(format!("Re-analyze track: {}", item.input.display())))?;
+    let session = plan.open()?;
+    Ok((plan.probe.info, session))
+}
+
+fn take_prepared(path: &Path, output_rate: i32, output_bits: &str) -> Option<Prepared> {
+    let mut plans = cache();
+    if !plans.get(path)?.matches(output_rate, output_bits) {
+        return None;
     }
+    plans.remove(path)
 }
 
-/// Take cached Session (removes from cache). `open_s` is 0 when cache hit.
-pub fn take_prepared(
-    path: &Path,
-    output_rate: i32,
-    output_bits: &str,
-) -> Option<(MediaInfo, process::Session, f64)> {
-    let key = PrepKey {
-        path: path.to_path_buf(),
-        output_rate,
-        output_bits: output_bits.to_string(),
-    };
-    let prepared = cache().as_mut().unwrap().remove(&key)?;
-    Some((prepared.info, prepared.session, 0.0))
-}
-
-/// Process using cached Session when present (skips probe + open_source).
+/// Open only after admission and outside the cache lock. Never fall back to
+/// unrelated default overrides if opening a matched plan fails.
 pub fn process_file_cached<F>(
     req: &ProcessRequest<'_>,
     on_hop: Option<F>,
@@ -481,25 +448,22 @@ pub fn process_file_cached<F>(
 where
     F: FnMut(usize, usize),
 {
-    if let Some((info, sess, open_s)) =
-        take_prepared(req.input, req.output_rate, req.output_bits)
-    {
-        return process::process_with_session(req, info, sess, 0.0, open_s, on_hop);
+    if let Some(plan) = take_prepared(req.input, req.output_rate, req.output_bits) {
+        let start = std::time::Instant::now();
+        let sess = plan.open()?;
+        let open_s = start.elapsed().as_secs_f64();
+        return process::process_with_session(req, plan.probe, sess, 0.0, open_s, on_hop);
     }
     process::process_file_with_progress(req, on_hop)
 }
 
 /// Re-open into cache after a previous take (e.g. user re-runs same queue).
 pub fn ensure_prepared(path: &Path, output_rate: i32, output_bits: &str) -> Result<TrackAnalysis> {
-    let key = PrepKey {
-        path: path.to_path_buf(),
-        output_rate,
-        output_bits: output_bits.to_string(),
-    };
-    if let Some(p) = cache().as_ref().and_then(|m| m.get(&key)) {
+    if let Some(p) = cache().get(path).filter(|p| p.matches(output_rate, output_bits)) {
         return Ok(p.analysis.clone());
     }
-    let info = media::probe(path)?;
+    let file = media::probe_file(path)?;
+    let info = &file.info;
     let base = family_base(info.rate);
     let up = if output_rate <= same_rate_out(info.rate) {
         Some(1)
@@ -508,12 +472,40 @@ pub fn ensure_prepared(path: &Path, output_rate: i32, output_bits: &str) -> Resu
     } else {
         Some(2)
     };
-    analyze_track(path, up, output_bits, None)
+    analyze_impl(path, up, output_bits, None, Some(file))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{family_base, output_rate_for_up};
+    use super::*;
+
+    #[test]
+    fn cached_plans_are_isolated_replaced_and_consumed_once() {
+        let a = Path::new("queue-test-a.mp3");
+        let b = Path::new("queue-test-b.mp3");
+        let plan = |path: &Path, up, level| {
+            let info = MediaInfo {
+                rate: 48_000, channels: 2, bits: 16, bit_rate: 128_000,
+                codec_name: "mp3".into(), path_has_cbr: false, duration: 1.0,
+            };
+            let file = media::FileProbe { info, single_compressed_audio: true };
+            analyze_impl(path, Some(up), "32", Some(level), Some(file)).unwrap()
+        };
+        let first = plan(a, 4, 10);
+        let other = plan(b, 4, 11);
+        assert!(take_prepared(a, first.output_rate, "24").is_none());
+        assert!(take_prepared(a, 96_000, "32").is_none());
+        assert_eq!(ensure_prepared(a, first.output_rate, "32").unwrap().level, first.level);
+        let second = plan(a, 2, 12);
+        assert_ne!(first.output_rate, second.output_rate);
+        assert!(take_prepared(a, first.output_rate, "32").is_none());
+        let saved = take_prepared(a, second.output_rate, "32").unwrap();
+        assert!(saved.probe.single_compressed_audio);
+        let session = saved.open().unwrap();
+        assert_eq!(level_from_mem(&session.mem), second.level);
+        assert!(take_prepared(a, second.output_rate, "32").is_none());
+        assert!(take_prepared(b, other.output_rate, "32").is_some());
+    }
 
     #[test]
     fn mc_work_rates_32k_is_48_family() {

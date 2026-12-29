@@ -16,7 +16,7 @@ pub fn normalize_bits(bits: &str) -> Result<u16> {
 /// cast to Q31 (trunc toward zero), then take the high 16/24/32 bits — not
 /// `round(x * (2^n-1))`, which was off by 1 LSB on ~25% of 24-bit samples.
 #[inline]
-fn to_q31(x: f32) -> i32 {
+pub(super) fn to_q31(x: f32) -> i32 {
     let x = x.clamp(-1.0, 1.0) as f64;
     if x >= 1.0 {
         return i32::MAX;
@@ -27,30 +27,67 @@ fn to_q31(x: f32) -> i32 {
     (x * 2147483648.0) as i32
 }
 
-#[inline]
-fn encode_q31(bps: u16, q: i32, out: &mut Vec<u8>) {
+// Dispatch once per block. MC writes only the high bytes of each Q31 word,
+// in little-endian order. Do not round when reducing the bit depth.
+fn pack<const N: usize, T: Copy>(out: &mut [u8], samples: &[T], q31: impl Fn(T) -> i32) {
+    debug_assert_eq!(out.len(), samples.len() * N);
+    for (dst, &sample) in out.chunks_exact_mut(N).zip(samples) {
+        dst.copy_from_slice(&q31(sample).to_le_bytes()[4 - N..]);
+    }
+}
+
+fn pack_block<T: Copy>(out: &mut Vec<u8>, bps: u16, samples: &[T], q31: impl Fn(T) -> i32) {
+    out.resize(samples.len() * bytes_per_sample(bps), 0);
     match bps {
-        16 => {
-            let v = (q >> 16) as i16;
-            out.extend_from_slice(&v.to_le_bytes());
-        }
-        24 => {
-            // MC: BYTE1, BYTE2, HIBYTE of Q31 == (q >> 8) as 24-bit LE
-            let v = q >> 8;
-            out.push((v & 0xff) as u8);
-            out.push(((v >> 8) & 0xff) as u8);
-            out.push(((v >> 16) & 0xff) as u8);
-        }
-        32 => {
-            out.extend_from_slice(&q.to_le_bytes());
-        }
+        16 => pack::<2, _>(out, samples, q31),
+        24 => pack::<3, _>(out, samples, q31),
+        32 => pack::<4, _>(out, samples, q31),
         _ => unreachable!(),
     }
 }
 
-#[inline]
-fn encode_one(bps: u16, x: f32, out: &mut Vec<u8>) {
-    encode_q31(bps, to_q31(x), out);
+pub(super) fn pack_q31_block(out: &mut Vec<u8>, bps: u16, samples: &[i32]) {
+    #[cfg(target_arch = "x86_64")]
+    if bps == 24 && samples.len() >= 16 && std::is_x86_feature_detected!("ssse3") {
+        out.resize(3 * samples.len(), 0);
+        // SAFETY: checked SSSE3 above. The slices are disjoint and sized 3:1.
+        unsafe { pack24_ssse3(out, samples) };
+        return;
+    }
+    pack_block(out, bps, samples, |q| q);
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "ssse3")]
+unsafe fn pack24_ssse3(out: &mut [u8], samples: &[i32]) {
+    use std::arch::x86_64::*;
+    // Four Q31 words -> 12 high bytes + 4 zero bytes. Concatenate four
+    // such groups into exactly three stores, without writing past the end.
+    let mask = _mm_setr_epi8(1, 2, 3, 5, 6, 7, 9, 10, 11, 13, 14, 15, -1, -1, -1, -1);
+    let mut src = samples.chunks_exact(16);
+    let mut dst = out.chunks_exact_mut(48);
+    for (x, y) in src.by_ref().zip(dst.by_ref()) {
+        let p = x.as_ptr().cast::<__m128i>();
+        let q = y.as_mut_ptr().cast::<__m128i>();
+        // SAFETY: each chunk has 64 readable / 48 writable bytes, and
+        // all loads and stores accept unaligned pointers.
+        unsafe {
+            let a = _mm_shuffle_epi8(_mm_loadu_si128(p), mask);
+            let b = _mm_shuffle_epi8(_mm_loadu_si128(p.add(1)), mask);
+            let c = _mm_shuffle_epi8(_mm_loadu_si128(p.add(2)), mask);
+            let d = _mm_shuffle_epi8(_mm_loadu_si128(p.add(3)), mask);
+            _mm_storeu_si128(q, _mm_or_si128(a, _mm_slli_si128::<12>(b)));
+            _mm_storeu_si128(
+                q.add(1),
+                _mm_or_si128(_mm_srli_si128::<4>(b), _mm_slli_si128::<8>(c)),
+            );
+            _mm_storeu_si128(
+                q.add(2),
+                _mm_or_si128(_mm_srli_si128::<8>(c), _mm_slli_si128::<4>(d)),
+            );
+        }
+    }
+    pack::<3, _>(dst.into_remainder(), src.remainder(), |q| q);
 }
 
 fn bytes_per_sample(bps: u16) -> usize {
@@ -62,7 +99,7 @@ fn bytes_per_sample(bps: u16) -> usize {
     }
 }
 
-fn write_header(w: &mut impl Write, rate: u32, bps: u16, data_len: u32) -> Result<()> {
+pub(super) fn write_header(w: &mut impl Write, rate: u32, bps: u16, data_len: u32) -> Result<()> {
     let nch = 2u16;
     let block = nch as u32 * bytes_per_sample(bps) as u32;
     w.write_all(b"RIFF")?;
@@ -79,6 +116,15 @@ fn write_header(w: &mut impl Write, rate: u32, bps: u16, data_len: u32) -> Resul
     w.write_all(b"data")?;
     w.write_all(&data_len.to_le_bytes())?;
     Ok(())
+}
+
+// The pipe and the intermediate WAV must reject the same RIFF overflow.
+pub(super) fn next_data_len(current: u32, need: usize) -> Result<u32> {
+    u32::try_from(need)
+        .ok()
+        .and_then(|n| current.checked_add(n))
+        .filter(|&n| n <= u32::MAX - 36)
+        .ok_or_else(|| DseeError::Msg("WAV data too large".into()))
 }
 
 /// Streaming WAV writer: header with placeholder size, patch on finish.
@@ -107,38 +153,30 @@ impl WavWriter {
 
     /// Append interleaved float samples (same quantization as `write_wav`).
     pub fn write_samples(&mut self, samples: &[f32]) -> Result<()> {
-        self.scratch.clear();
-        let need = samples.len() * bytes_per_sample(self.bps);
-        if self.scratch.capacity() < need {
-            self.scratch.reserve(need - self.scratch.capacity());
-        }
-        for &x in samples {
-            encode_one(self.bps, x, &mut self.scratch);
-        }
-        self.file.write_all(&self.scratch)?;
-        self.data_len = self
-            .data_len
-            .checked_add(self.scratch.len() as u32)
-            .ok_or_else(|| DseeError::Msg("WAV data too large".into()))?;
-        Ok(())
+        self.write_block(samples, |out, bps, x| pack_block(out, bps, x, to_q31))
     }
 
-    /// Pack Q31 int32 the way Music Center `sub_61BE25AB` does (HEQ-only path:
-    /// HEQ → wire, no float/DSX). Avoids float32 mantissa loss on full-scale Q31.
+    /// File DSP path: preserve the full Q31 word without a float round-trip.
     pub fn write_q31_samples(&mut self, samples: &[i32]) -> Result<()> {
-        self.scratch.clear();
+        self.write_block(samples, pack_q31_block)
+    }
+
+    // After write_all the scratch allocation is free to travel to the
+    // encoder. Swap in its recycled buffer rather than repacking or copying.
+    pub(super) fn swap_last_block(&mut self, recycled: &mut Vec<u8>) {
+        std::mem::swap(&mut self.scratch, recycled);
+    }
+
+    fn write_block<T>(
+        &mut self,
+        samples: &[T],
+        encode: impl FnOnce(&mut Vec<u8>, u16, &[T]),
+    ) -> Result<()> {
         let need = samples.len() * bytes_per_sample(self.bps);
-        if self.scratch.capacity() < need {
-            self.scratch.reserve(need - self.scratch.capacity());
-        }
-        for &q in samples {
-            encode_q31(self.bps, q, &mut self.scratch);
-        }
+        let next = next_data_len(self.data_len, need)?;
+        encode(&mut self.scratch, self.bps, samples);
         self.file.write_all(&self.scratch)?;
-        self.data_len = self
-            .data_len
-            .checked_add(self.scratch.len() as u32)
-            .ok_or_else(|| DseeError::Msg("WAV data too large".into()))?;
+        self.data_len = next;
         Ok(())
     }
 
@@ -161,4 +199,49 @@ pub fn write_wav(path: &Path, rate: u32, samples: &[f32], bits: &str) -> Result<
     let mut w = WavWriter::create(path, rate, bits)?;
     w.write_samples(samples)?;
     w.finish()
+}
+
+#[test]
+fn q31_packing_matches_high_bytes_for_all_tails() {
+    let mut pcm = [0i32; 136];
+    for (i, v) in pcm.iter_mut().enumerate() {
+        *v = (i as i32).wrapping_mul(0x7157_dbee);
+    }
+    pcm[8..16].copy_from_slice(&[i32::MIN, i32::MAX, -1, 1, -256, 255, 256, -257]);
+    let mut packed = Vec::new();
+    for bps in [16, 24, 32] {
+        for start in 0..4 {
+            for n in (0..=129).rev() {
+                let x = &pcm[start..start + n];
+                pack_q31_block(&mut packed, bps, x);
+                let size = bytes_per_sample(bps);
+                assert_eq!(packed.len(), size * n);
+                for (bytes, q) in packed.chunks_exact(size).zip(x) {
+                    assert_eq!(bytes, &q.to_le_bytes()[4 - size..]);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires Music Center captures"]
+fn mc_q31_to_24bit_wire() {
+    let dir = std::path::PathBuf::from(std::env::var_os("DSEE_MC_FIXTURES").unwrap())
+        .join("test/mc_f80_cap");
+    let input = std::fs::read(dir.join("pack_in.i32")).unwrap();
+    let wire = std::fs::read(dir.join("final_wire.bin")).unwrap();
+    assert!(!wire.is_empty());
+    assert_eq!(input.len() % 4, 0);
+    assert_eq!(wire.len(), input.len() / 4 * 3);
+    let pcm: Vec<_> = input
+        .chunks_exact(4)
+        .map(|q| i32::from_le_bytes(q.try_into().unwrap()))
+        .collect();
+    let mut packed = Vec::new();
+    pack_q31_block(&mut packed, 24, &pcm);
+    for (i, (got, expected)) in packed.chunks_exact(3).zip(wire.chunks_exact(3)).enumerate() {
+        assert_eq!(got, expected, "Q31 sample {i}");
+    }
+    assert_eq!(packed.len(), wire.len());
 }
