@@ -2,6 +2,8 @@
 
 [English](./README.md) · [简体中文](./README.zh-CN.md) · **日本語**
 
+[![カーネルの回帰テスト](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml/badge.svg?branch=main)](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml)
+
 DSEE HX RE は、Sony Music Center の DSEE HX による音声処理をオフラインで再現するプロジェクトです。このリポジトリには、C で実装した信号処理カーネルと、PCM バッファーや音声ファイルを処理するための Rust API が含まれています。複数ファイルの一括処理にも対応しています。
 
 **[Windows x64 ポータブル版をダウンロード](https://github.com/x1aoqv/DSEE_HX_RE/releases/latest)** · [カーネルのビルド](#build) · [アルゴリズムの解説](#technical-analysis)

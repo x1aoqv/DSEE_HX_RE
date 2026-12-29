@@ -2,6 +2,8 @@
 
 [English](./README.md) · **简体中文** · [日本語](./README.ja.md)
 
+[![内核回归测试](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml/badge.svg?branch=main)](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml)
+
 DSEE HX RE 离线复现了 Sony Music Center 中的 DSEE HX 音频处理算法。本仓库提供 C 信号处理内核和 Rust 接口，支持处理 PCM 缓冲区、单个文件和批量任务。
 
 **[下载 Windows x64 便携版](https://github.com/x1aoqv/DSEE_HX_RE/releases/latest)** · [构建内核](#build) · [了解算法原理](#technical-analysis)

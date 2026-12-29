@@ -2,6 +2,8 @@
 
 **English** · [简体中文](./README.zh-CN.md) · [日本語](./README.ja.md)
 
+[![Kernel regression](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml/badge.svg?branch=main)](https://github.com/x1aoqv/DSEE_HX_RE/actions/workflows/kernel.yml)
+
 DSEE HX RE is an offline reimplementation of the DSEE HX audio processing in Sony Music Center. This repository contains the C signal processing kernel and a Rust API for PCM buffers, individual files and batches.
 
 **[Download the Windows x64 app](https://github.com/x1aoqv/DSEE_HX_RE/releases/latest)** · [Build the kernel](#build) · [How DSEE HX works](#technical-analysis)
