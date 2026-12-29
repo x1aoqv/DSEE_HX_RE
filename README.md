@@ -8,7 +8,7 @@ DSEE HX RE is an offline reimplementation of the DSEE HX audio processing in Son
 
 ## Desktop app
 
-Download `DSEE_HX_RE_v2.1.0.zip` from the release assets, extract it and run the EXE. Keep `WebView2Loader.dll` beside it. The app requires an AVX/FMA-capable CPU and the WebView2 Runtime. FFmpeg and FFprobe are not bundled. Add them to `PATH` or select their executables in **Settings**.
+Download `DSEE_HX_RE_v2.0.0.zip` from the release assets, extract it and run the EXE. Keep `WebView2Loader.dll` beside it. The app requires an AVX/FMA-capable CPU and the WebView2 Runtime. FFmpeg and FFprobe are not bundled. Add them to `PATH` or select their executables in **Settings**.
 
 - **Language:** Choose **Settings → Language** to switch between English, Simplified Chinese and Japanese. The app remembers your choice.
 - **Export:** Drop files or folders into the queue, choose an output folder and click **Start export**. A 2× setting converts 44.1 kHz to 88.2 kHz or 48 kHz to 96 kHz. The separate output sample rate in **Advanced** applies after DSEE processing.

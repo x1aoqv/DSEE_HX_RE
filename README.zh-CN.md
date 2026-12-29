@@ -8,7 +8,7 @@ DSEE HX RE 离线复现了 Sony Music Center 中的 DSEE HX 音频处理算法�
 
 ## 桌面软件
 
-从发布页下载 `DSEE_HX_RE_v2.1.0.zip`，解压后运行 EXE，保留同目录下的 `WebView2Loader.dll`。需要支持 AVX 和 FMA 的处理器及 WebView2 运行时。软件不附带 FFmpeg 和 FFprobe，请将它们加入 `PATH`，或在**设置**中指定可执行文件。
+从发布页下载 `DSEE_HX_RE_v2.0.0.zip`，解压后运行 EXE，保留同目录下的 `WebView2Loader.dll`。需要支持 AVX 和 FMA 的处理器及 WebView2 运行时。软件不附带 FFmpeg 和 FFprobe，请将它们加入 `PATH`，或在**设置**中指定可执行文件。
 
 - **界面语言**：在**设置 → 语言 / Language** 中选择简体中文、英语或日语。软件会记住你的选择。
 - **导出**：将文件或文件夹拖入队列，选择输出目录，点击**开始导出**。选择 2× 时，44.1 kHz 会提升至 88.2 kHz，48 kHz 会提升至 96 kHz。高级设置里的输出采样率则在 DSEE 处理完成后生效。
