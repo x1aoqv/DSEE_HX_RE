@@ -51,6 +51,10 @@ cargo run --locked --release --example process_one -- input.wav output.wav 96000
 
 [Sony DSEE HX 的原理、逆向分析与算法复现](https://x1aoqu.online/p/dsee-hx/)结合实测频谱，介绍 F76 的频谱搬移、F80 的频谱镜像，以及两者串联时的表现。
 
+## 社区与反馈
+
+[反馈问题](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [私密报告安全漏洞](SECURITY.md) · [无障碍说明](ACCESSIBILITY.md)
+
 ## 使用与商标说明
 
 本项目用于研究和互操作性学习。DSEE HX、Music Center 等商标归各自权利人所有。使用前请确认适用的法律与许可条款。

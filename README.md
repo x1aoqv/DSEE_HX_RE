@@ -51,6 +51,10 @@ To preserve rounding behavior, do not enable `-ffast-math` or automatic multiply
 
 [How Sony DSEE HX works](https://x1aoqu.online/en/p/dsee-hx/) compares measured spectra to explain how F76 shifts frequency bands, how F80 mirrors them and what happens when the two stages run in sequence.
 
+## Community
+
+[Report an issue](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [Contribute](CONTRIBUTING.md) · [Report a vulnerability privately](SECURITY.md) · [Accessibility](ACCESSIBILITY.md)
+
 ## Usage and trademarks
 
 For research and interoperability studies. DSEE HX, Music Center and related marks belong to their respective owners. Check applicable laws and licenses before use.

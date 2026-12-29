@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Private security report · 私密安全报告 · 脆弱性の非公開報告
+    url: https://github.com/x1aoqv/DSEE_HX_RE/security/advisories/new
+    about: Please do not disclose vulnerabilities, credentials or private logs in public issues.
+  - name: Downloads · 软件下载 · ダウンロード
+    url: https://github.com/x1aoqv/DSEE_HX_RE/releases/latest
+    about: Get the Windows x64 portable ZIP, not the automatic source archive.

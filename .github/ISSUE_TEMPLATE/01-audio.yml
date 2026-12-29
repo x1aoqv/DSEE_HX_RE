@@ -1,0 +1,47 @@
+name: Audio mismatch · 音频差异 · 音声の違い
+description: Unexpected PCM, timing, track boundaries or export quality.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English / 简体中文 / 日本語. Use synthetic or shareable audio only. Do not post commercial tracks, Sony binaries or private logs.
+  - type: input
+    id: build
+    attributes:
+      label: Version or commit · 版本 · バージョン
+      placeholder: v2.0.0, Windows 11 x64, FFmpeg version if known
+    validations:
+      required: true
+  - type: input
+    id: source
+    attributes:
+      label: Input format · 输入规格 · 入力形式
+      placeholder: Stereo FLAC, 44.1 kHz, 16 bit
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Processing mode · 处理模式 · 処理モード
+      options:
+        - Individual files
+        - Gapless album (WAV)
+        - Kernel API or example
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Settings and steps · 设置与复现步骤 · 設定と再現手順
+      description: Include F76 level, upsampling factor, HEQ, output rate, bit depth and codec if known. For gapless export, include track order.
+    validations:
+      required: true
+  - type: textarea
+    id: difference
+    attributes:
+      label: Expected vs. actual · 预期与实测 · 期待した結果と実際の結果
+      description: How did you compare the outputs? Include a reference version, timestamp, track boundary or first differing PCM frame if available.
+    validations:
+      required: true

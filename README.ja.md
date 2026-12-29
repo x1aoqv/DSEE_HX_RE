@@ -51,6 +51,10 @@ cargo run --locked --release --example process_one -- input.wav output.wav 96000
 
 [Sony DSEE HX の仕組みと解析](https://x1aoqu.online/ja/p/dsee-hx/) では、実測したスペクトルをもとに、F76 による周波数帯域の移動、F80 によるスペクトルの折り返し、両者を組み合わせた場合の動作を解説しています。
 
+## コミュニティ
+
+[問題を報告](https://github.com/x1aoqv/DSEE_HX_RE/issues/new/choose) · [コントリビューションガイド](CONTRIBUTING.md) · [脆弱性を非公開で報告](SECURITY.md) · [アクセシビリティ](ACCESSIBILITY.md)
+
 ## 利用と商標について
 
 本プロジェクトは研究および相互運用性の検証を目的としています。DSEE HX、Music Center などの商標は各権利者に帰属します。ご利用の前に、適用される法令とライセンス条件をご確認ください。

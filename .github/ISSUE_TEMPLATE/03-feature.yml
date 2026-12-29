@@ -1,0 +1,18 @@
+name: Feature request · 功能建议 · 機能の提案
+description: Suggest a workflow, performance improvement or documentation change.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What are you trying to do? · 使用场景 · 利用シーン
+      description: English / 简体中文 / 日本語. What is difficult today? Include a specific example if possible.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change · 建议方案 · 改善案
+      description: What would success look like? For DSP changes, explain how you would verify identical output.
+    validations:
+      required: true

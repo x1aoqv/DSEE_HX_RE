@@ -1,0 +1,16 @@
+name: Accessibility · 无障碍反馈 · アクセシビリティ
+description: Report a barrier involving keyboard controls, screen readers, contrast or scaling.
+labels: [accessibility]
+body:
+  - type: textarea
+    id: barrier
+    attributes:
+      label: Where did you get stuck? · 遇到的障碍 · 操作できなかった箇所
+      description: English / 简体中文 / 日本語. Describe the task, the affected control, and what you expected. No personal medical details or screenshots are needed.
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Setup · 使用环境 · 利用環境
+      description: Optional — app and Windows versions, language, display scaling, input method or assistive technology.

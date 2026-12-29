@@ -1,0 +1,29 @@
+name: Bug report · 软件故障 · 不具合
+description: Problems with startup, importing, exporting, the UI or building the kernel.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English / 简体中文 / 日本語. For security issues, use [private reporting](https://github.com/x1aoqv/DSEE_HX_RE/security/advisories/new).
+  - type: input
+    id: environment
+    attributes:
+      label: Version and environment · 版本与环境 · バージョンと環境
+      description: ZIP name or commit, OS, CPU, and FFmpeg or compiler version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce · 复现步骤 · 再現手順
+      placeholder: Describe the smallest sequence that triggers the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected vs. actual · 预期与实际结果 · 期待した結果と実際の結果
+      description: Include the exact error if available. Remove usernames, local paths, credentials and other private data.
+    validations:
+      required: true
