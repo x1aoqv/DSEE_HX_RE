@@ -1,33 +1,36 @@
-# Logs
-logs
-*.log
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
+# Cargo and local build settings
+/target/
+/.cargo/config.toml
 
-node_modules
-dist
-dist-ssr
+# Local desktop application (not distributed as kernel source)
+/src/
+/src-tauri/
+/public/
+/index.html
+/package.json
+/package-lock.json
+/tsconfig.json
+/tsconfig.node.json
+/vite.config.ts
+/scripts/pack-portable.ps1
+/scripts/smoke-isolated.ps1
+/scripts/queue.test.mjs
+node_modules/
+/dist/
+/dist-ssr/
+
+# Scratch files, test output and release binaries
+/tmp/
+/release/
+/_out_test*.wav
+/_out_test*.pkf
+logs/
+*.log
 *.local
 
-# Rust / Tauri build
-target
-/src-tauri/target
-src-tauri/app-icon-1024.png
-
-# Machine-local cargo paths (see .cargo/config.toml.example)
-.cargo/config.toml
-
-# Local scratch
-tmp/
-release/
-
-# Editor
-.vscode/*
-!.vscode/extensions.json
-.idea
+# Editors
+.vscode/
+.idea/
 .DS_Store
 *.suo
 *.ntvs*
